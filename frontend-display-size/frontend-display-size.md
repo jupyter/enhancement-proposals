@@ -27,15 +27,15 @@ line. A conservative fixed width wastes space when the same notebook is
 opened on a wider screen.
 
 The frontend knows the layout and font. The kernel knows how to lay out the
-traceback before sending it. A common convention in the Jupyter messaging
-protocol lets independently developed frontends and kernels share this
-information without a separate integration for each pair.
+traceback before sending it. Standardizing how display dimensions are
+communicated allows any supporting frontend to work with any supporting
+kernel.
 
 ## Guide-level explanation
 
-Suppose a notebook cell has 800 pixels available for text and each monospace
-character occupies 8 pixels. The frontend sends the following fragment with
-its execution request.
+Suppose a notebook cell's output area can accommodate 100 columns of
+monospace text. The frontend sends the following fragment with its
+execution request.
 
 ```json
 {
@@ -95,19 +95,6 @@ behavior in effect for that dimension. A malformed hint must not cause
 the kernel to reject execution. Neither hint imposes a limit on the output
 the kernel may send.
 
-### Measuring the output area
-
-A graphical frontend should estimate the usable width of the requesting
-cell's text output area, excluding prompts, padding and other space
-unavailable to text. It can divide this width by the advance width of a
-monospace character in the output font and round down. This estimates
-display cells. A single Unicode character may occupy several cells.
-
-A frontend may estimate the size from the surrounding layout if the cell
-has no output yet. If the area is hidden and no useful estimate is
-available, it should omit the hint. A notebook with no preferred output
-height can omit `lines` even when it knows the browser window height.
-
 ### Request lifetime and multiple frontends
 
 The hints describe the frontend initiating execution at the time it sends
@@ -125,11 +112,28 @@ in their views.
 
 ### Kernel and library integration
 
-Kernels may expose the hints to user code through a language-specific API.
-For example, a Python kernel could provide a context-local accessor that a
-library consults when formatting a table. An explicit width chosen by the
-user should take precedence. Updating process-wide environment variables
-for each execution risks exposing one request's size to another.
+A Python kernel that uses [Rich](https://rich.readthedocs.io/en/stable/traceback.html)
+to format tracebacks can pass the width directly to Rich.
+For example, inside an exception handler, the kernel
+can use the following code when it has a valid `columns` hint and the
+user has not set an explicit width.
+
+```python
+from rich.console import Console
+
+columns = metadata["display_size"]["columns"]
+console = Console(width=columns)
+with console.capture() as capture:
+    console.print_exception(width=columns, word_wrap=True)
+traceback_lines = capture.get().splitlines()
+```
+
+The kernel can use `traceback_lines` as the `traceback` field of its
+`error` message. Without a usable width hint, it keeps its usual formatting.
+
+For user code, a kernel may expose the hints through a language-specific
+API that looks up the current execution's dimensions. Updating process-wide
+environment variables risks exposing one request's size to another.
 
 Frontends can send the hints without negotiating support. Kernels that
 ignore the metadata continue to format output as before. This proposal
@@ -149,27 +153,12 @@ notification could help long-running displays but would still need a way
 to identify the relevant view. The request already provides a useful point
 at which to measure.
 
-Sending pixels would require kernels to estimate font metrics. Character
-columns map directly to the width accepted by many text formatters.
-
 ## Prior art
-
-[Python's terminal size API](https://docs.python.org/3/library/shutil.html#shutil.get_terminal_size)
-reports columns and lines for a terminal. A notebook can provide a useful
-width even when it has no meaningful row count.
 
 [Rich](https://rich.readthedocs.io/en/stable/_modules/rich/console.html)
 reads `JUPYTER_COLUMNS` and `JUPYTER_LINES` when constructing a Jupyter
 console. These settings provide useful defaults but cannot by themselves
 distinguish requests from different views sharing a kernel.
-
-## Unresolved questions
-
-- Should the specification recommend a common upper bound for each hint?
-- Would frontend authors benefit from a shared measurement example for
-  cells whose output area has yet to be rendered?
-- Should kernel projects agree on a common way to expose these hints
-  to libraries within each language?
 
 ## Future possibilities
 
